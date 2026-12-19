@@ -114,57 +114,6 @@ router.put('/usuarios/:id/desactivar', cambiarActivacion(false));
 router.put('/usuarios/:id/reactivar', cambiarActivacion(true));
 
 // ---------------------------------------------------------------------------
-// PLATOS
-// ---------------------------------------------------------------------------
-router.get('/platos', async (req, res) => {
-  try {
-    const platos = await Plato.findAll({
-      include: [{ model: Usuario, as: 'vendedor', attributes: ['id', 'nombre', 'email', 'nombre_local'] }],
-      order: [['createdAt', 'DESC']]
-    });
-    res.json(platos);
-  } catch (err) {
-    responderError(res, err, { contexto: 'Error al obtener los platos', mensaje: 'Error interno al obtener los platos.' });
-  }
-});
-
-router.delete('/platos/:id', async (req, res) => {
-  try {
-    const plato = await Plato.findByPk(req.params.id);
-    if (!plato) return res.status(404).json({ mensaje: 'Plato no encontrado.' });
-
-    await plato.destroy();
-    res.json({ mensaje: 'Plato eliminado exitosamente.' });
-  } catch (err) {
-    responderError(res, err, { contexto: 'Error al eliminar el plato', mensaje: 'Error interno al eliminar el plato.' });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// PEDIDOS
-// ---------------------------------------------------------------------------
-router.get('/pedidos', async (req, res) => {
-  try {
-    const pedidos = await Pedido.findAll({
-      include: [
-        { model: Usuario, as: 'usuario', attributes: ['id', 'nombre', 'email'] },
-        {
-          model: PedidoItem,
-          as: 'items',
-          // activo: el panel señala los pedidos pendientes de un local
-          // desactivado, que ya no puede entrar a resolverlos.
-          include: [{ model: Usuario, as: 'vendedor', attributes: ['id', 'nombre', 'nombre_local', 'activo'] }]
-        }
-      ],
-      order: [['createdAt', 'DESC']]
-    });
-    res.json(pedidos);
-  } catch (err) {
-    responderError(res, err, { contexto: 'Error al obtener los pedidos', mensaje: 'Error interno al obtener los pedidos.' });
-  }
-});
-
-// ---------------------------------------------------------------------------
 // KPIs GLOBALES
 // ---------------------------------------------------------------------------
 router.get('/estadisticas', async (req, res) => {

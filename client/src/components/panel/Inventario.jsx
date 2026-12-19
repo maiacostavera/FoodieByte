@@ -4,7 +4,7 @@ import { imagenDelPlato } from '../../utils/imagenes';
 import Icono from '../Icono';
 
 /** Menú del local (o todos los platos, para el administrador), con búsqueda y acciones. */
-function Inventario({ platos, esAdmin, alAgregar, alEditar, alEliminar }) {
+function Inventario({ platos, alAgregar, alEditar, alEliminar }) {
     const [filtro, setFiltro] = useState('');
     const texto = filtro.trim().toLowerCase();
     const visibles = texto
@@ -13,13 +13,13 @@ function Inventario({ platos, esAdmin, alAgregar, alEditar, alEliminar }) {
         : platos;
 
     return (
-        <section aria-label={esAdmin ? 'Platos de la plataforma' : 'Mi menú'}>
+        <section aria-label="Mi menú">
             <div className="barra-herramientas">
                 <div className="buscador">
                     <Icono nombre="buscar" tamano={18} />
                     <label htmlFor="buscar-plato" className="solo-lectores">Buscar plato</label>
                     <input id="buscar-plato" type="search" className="entrada entrada--chica"
-                        placeholder={esAdmin ? 'Buscar por plato, categoría o local…' : 'Buscar en tu menú…'}
+                        placeholder="Buscar en tu menú…"
                         value={filtro} onChange={(e) => setFiltro(e.target.value)} />
                 </div>
                 <button type="button" className="boton boton--primario" onClick={alAgregar}>
@@ -39,7 +39,6 @@ function Inventario({ platos, esAdmin, alAgregar, alEditar, alEliminar }) {
                         <thead>
                             <tr>
                                 <th>Plato</th>
-                                {esAdmin && <th>Local</th>}
                                 <th className="a-la-derecha">Precio</th>
                                 <th>Stock</th>
                                 <th><span className="solo-lectores">Acciones</span></th>
@@ -61,7 +60,6 @@ function Inventario({ platos, esAdmin, alAgregar, alEditar, alEliminar }) {
                                             </div>
                                         </div>
                                     </td>
-                                    {esAdmin && <td>{plato.vendedor?.nombre_local || plato.vendedor?.nombre || '—'}</td>}
                                     <td className="a-la-derecha">{formatearMoneda(plato.precio)}</td>
                                     <td><EtiquetaStock stock={Number(plato.stock)} /></td>
                                     <td>

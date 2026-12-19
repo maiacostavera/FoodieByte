@@ -797,7 +797,9 @@ async function ejecutar() {
       token: local1.token,
       body: { nuevoEstado: 'Enviado' }
     });
-    const deAdmin = await pedir('DELETE', '/api/admin/platos/1e3', { token: admin.token });
+    const deAdmin = await pedir('PUT', '/api/admin/usuarios/1e3/rol', {
+      token: admin.token, body: { nuevoRol: 'foodie' }
+    });
     assert.strictEqual(publica.estado, 400);
     assert.strictEqual(protegida.estado, 400);
     assert.strictEqual(deAdmin.estado, 400);
@@ -1320,120 +1322,81 @@ async function ejecutar() {
     assert.strictEqual(valido.datos.plato.stock, 7);
   });
 
-  await prueba('El admin solo puede asignar un plato a un local activo', async () => {
-    for (const vendedorId of [cliente1.usuario.id, 999999, 'abc']) {
-      const { estado } = await enviarPlato('POST', '/api/platos', admin.token,
-        { nombre: `Plato asignado ${SUFIJO}`, categoria: 'Pizzas', precio: 100, stock: 1, vendedorId });
-      assert.strictEqual(estado, 400, `vendedorId ${vendedorId} respondió ${estado}`);
+  // El administrador administra la plataforma; no opera ningún local. Estas
+  // pruebas fijan esa separación: antes podía publicar platos a nombre de un
+  // local y resolver sus pedidos, y eso se quitó a propósito.
+  await prueba('El admin no puede publicar, editar ni borrar platos de un local', async () => {
+    const alta = await pedir('POST', '/api/platos', {
+      token: admin.token,
+      body: { nombre: `Plato del admin ${SUFIJO}`, categoria: 'Pizzas', precio: '1000', stock: '5' }
+    });
+    const edicion = await pedir('PUT', `/api/platos/${platoLocal1.id}`, {
+      token: admin.token, body: { nombre: 'Renombrado por el admin' }
+    });
+    const stock = await pedir('PUT', `/api/platos/${platoLocal1.id}/stock`, {
+      token: admin.token, body: { stock: 99 }
+    });
+    const baja = await pedir('DELETE', `/api/platos/${platoLocal1.id}`, { token: admin.token });
+
+    for (const [accion, respuesta] of [['alta', alta], ['edición', edicion], ['stock', stock], ['baja', baja]]) {
+      assert.strictEqual(respuesta.estado, 403, `El admin pudo hacer la ${accion} de un plato`);
     }
-    const valido = await enviarPlato('POST', '/api/platos', admin.token,
-      { nombre: `Plato para Local2 ${SUFIJO}`, categoria: 'Pizzas', precio: 100, stock: 1, vendedorId: local2.usuario.id });
-    assert.strictEqual(valido.estado, 201);
-    creados.platos.push(valido.datos.plato.id);
-    assert.strictEqual(valido.datos.plato.vendedorId, local2.usuario.id);
+
+    // El plato quedó intacto.
+    await platoLocal1.reload();
+    assert.notStrictEqual(platoLocal1.nombre, 'Renombrado por el admin');
+    assert.notStrictEqual(platoLocal1.stock, 99);
   });
 
-  await prueba('Una cantidad que no es un número se rechaza aunque JavaScript la convierta', async () => {
-    for (const cantidad of [true, [2], null, '']) {
-      const { estado } = await pedir('POST', '/api/pedidos', {
-        token: cliente1.token, body: { ...ENTREGA, productos: [{ id: platoLocal1.id, cantidad }] }
-      });
-      assert.strictEqual(estado, 400, `La cantidad ${JSON.stringify(cantidad)} respondió ${estado}`);
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  seccion('PEDIDOS DE UN LOCAL DESACTIVADO');
-
-  await prueba('El admin resuelve solo la parte del local que indica', async () => {
-    const localA = await crearUsuario('LocalA', 'vendedor');
-    const localB = await crearUsuario('LocalB', 'vendedor');
-    const platoA = await crearPlato(localA.usuario.id, 'Plato A', 1000, 5);
-    const platoB = await crearPlato(localB.usuario.id, 'Plato B', 2000, 5);
-
-    const { datos } = await pedir('POST', '/api/pedidos', {
+  await prueba('El admin no puede aceptar ni rechazar pedidos de un local', async () => {
+    await platoLocal1.update({ stock: 5 });
+    const compra = await pedir('POST', '/api/pedidos', {
       token: cliente1.token,
-      body: { ...ENTREGA, productos: [{ id: platoA.id, cantidad: 2 }, { id: platoB.id, cantidad: 1 }] }
+      body: { ...ENTREGA, productos: [{ id: platoLocal1.id, cantidad: 1 }] }
     });
-    const pedidoId = datos.pedido.id;
+    assert.strictEqual(compra.estado, 201);
 
-    // El local A se desactiva con su parte pendiente: ya no puede entrar a resolverla.
-    await pedir('PUT', `/api/admin/usuarios/${localA.usuario.id}/desactivar`, { token: admin.token });
-    const sinAcceso = await pedir('PUT', `/api/pedidos/${pedidoId}/estado`, {
-      token: localA.token, body: { nuevoEstado: 'Enviado' }
+    for (const cuerpo of [{ nuevoEstado: 'Enviado' }, { nuevoEstado: 'Enviado', vendedorId: local1.usuario.id }]) {
+      const intento = await pedir('PUT', `/api/pedidos/${compra.datos.pedido.id}/estado`, {
+        token: admin.token, body: cuerpo
+      });
+      assert.strictEqual(intento.estado, 403, `El admin cambió el estado con ${JSON.stringify(cuerpo)}`);
+    }
+
+    const enBase = await Pedido.findByPk(compra.datos.pedido.id);
+    assert.strictEqual(enBase.estado, 'Pendiente', 'El pedido cambió de estado igual');
+
+    // El local sí puede: la restricción es solo para el administrador.
+    const delLocal = await pedir('PUT', `/api/pedidos/${compra.datos.pedido.id}/estado`, {
+      token: local1.token, body: { nuevoEstado: 'Enviado' }
     });
-    assert.strictEqual(sinAcceso.estado, 401);
-
-    // El admin rechaza la parte del local A: vuelve el stock y la parte del B sigue pendiente.
-    const rechazo = await pedir('PUT', `/api/pedidos/${pedidoId}/estado`, {
-      token: admin.token, body: { nuevoEstado: 'Rechazado', vendedorId: localA.usuario.id }
-    });
-    assert.strictEqual(rechazo.estado, 200);
-    assert.strictEqual(rechazo.datos.estadoPedido, 'Pendiente');
-
-    const lineas = await PedidoItem.findAll({ where: { pedidoId } });
-    assert.strictEqual(lineas.find(l => l.vendedorId === localA.usuario.id).estado, 'Rechazado');
-    assert.strictEqual(lineas.find(l => l.vendedorId === localB.usuario.id).estado, 'Pendiente');
-    await platoA.reload();
-    assert.strictEqual(platoA.stock, 5, 'El stock del plato rechazado no volvió');
-
-    // El aviso al cliente nombra al local cuya parte se rechazó, no al admin.
-    const aviso = await db.Notificacion.findOne({
-      where: { usuarioId: cliente1.usuario.id, pedidoId, tipo: 'pedido_rechazado' }
-    });
-    assert.ok(aviso && aviso.detalle.includes('LocalA'), `Aviso inesperado: ${aviso?.detalle}`);
-
-    // El local B sigue pudiendo despachar su parte.
-    const envio = await pedir('PUT', `/api/pedidos/${pedidoId}/estado`, {
-      token: localB.token, body: { nuevoEstado: 'Enviado' }
-    });
-    assert.strictEqual(envio.estado, 200);
-    assert.strictEqual(envio.datos.estadoPedido, 'Enviado');
+    assert.strictEqual(delLocal.estado, 200);
   });
 
-  await prueba('El admin también puede despachar la parte de un local desactivado', async () => {
-    const localC = await crearUsuario('LocalC', 'vendedor');
-    const platoC = await crearPlato(localC.usuario.id, 'Plato C', 1000, 5);
-    const { datos } = await pedir('POST', '/api/pedidos', {
-      token: cliente2.token, body: { ...ENTREGA, productos: [{ id: platoC.id, cantidad: 1 }] }
-    });
-    await pedir('PUT', `/api/admin/usuarios/${localC.usuario.id}/desactivar`, { token: admin.token });
-
-    const envio = await pedir('PUT', `/api/pedidos/${datos.pedido.id}/estado`, {
-      token: admin.token, body: { nuevoEstado: 'Enviado', vendedorId: localC.usuario.id }
-    });
-    assert.strictEqual(envio.estado, 200);
-    assert.strictEqual(envio.datos.estadoPedido, 'Enviado');
-    await platoC.reload();
-    assert.strictEqual(platoC.stock, 4, 'Despachar no tiene que devolver stock');
+  await prueba('El admin no accede a las comandas ni al inventario de los locales', async () => {
+    const rutas = [
+      ['GET', '/api/pedidos/comandas'],
+      ['GET', '/api/platos/mis-platos'],
+      ['GET', '/api/pedidos/estadisticas']
+    ];
+    for (const [metodo, ruta] of rutas) {
+      const { estado } = await pedir(metodo, ruta, { token: admin.token });
+      assert.strictEqual(estado, 403, `${ruta} sigue abierta para el admin`);
+    }
   });
 
-  await prueba('El admin recibe 404 si el local indicado no tiene parte en el pedido, y 400 si no es válido', async () => {
-    const ajeno = await pedir('PUT', `/api/pedidos/${pedidoCliente1.id}/estado`, {
-      token: admin.token, body: { nuevoEstado: 'Enviado', vendedorId: local2.usuario.id }
-    });
-    assert.strictEqual(ajeno.estado, 404);
-    const invalido = await pedir('PUT', `/api/pedidos/${pedidoCliente1.id}/estado`, {
-      token: admin.token, body: { nuevoEstado: 'Enviado', vendedorId: 'abc' }
-    });
-    assert.strictEqual(invalido.estado, 400);
+  await prueba('Las rutas de platos y pedidos del panel de admin ya no existen', async () => {
+    for (const [metodo, ruta] of [['GET', '/api/admin/platos'], ['GET', '/api/admin/pedidos'], ['DELETE', '/api/admin/platos/1']]) {
+      const { estado } = await pedir(metodo, ruta, { token: admin.token });
+      assert.strictEqual(estado, 404, `${metodo} ${ruta} sigue respondiendo`);
+    }
   });
 
-  await prueba('Un local no puede usar vendedorId para resolver la parte de otro', async () => {
-    const { datos } = await pedir('POST', '/api/pedidos', {
-      token: cliente1.token, body: { ...ENTREGA, productos: [{ id: platoLocal2.id, cantidad: 1 }] }
-    });
-    const { estado } = await pedir('PUT', `/api/pedidos/${datos.pedido.id}/estado`, {
-      token: local1.token, body: { nuevoEstado: 'Rechazado', vendedorId: local2.usuario.id }
-    });
-    assert.strictEqual(estado, 403);
-    await pedir('PUT', `/api/pedidos/${datos.pedido.id}/estado`, { token: local2.token, body: { nuevoEstado: 'Rechazado' } });
-  });
-
-  await prueba('El listado de pedidos del admin indica si cada local está activo', async () => {
-    const { datos } = await pedir('GET', '/api/admin/pedidos', { token: admin.token });
-    const conItems = datos.find(p => p.items.length > 0);
-    assert.strictEqual(typeof conItems.items[0].vendedor.activo, 'boolean');
+  await prueba('El admin conserva lo suyo: usuarios, estadísticas y liquidaciones', async () => {
+    for (const ruta of ['/api/admin/usuarios', '/api/admin/estadisticas', '/api/admin/comisiones-vendedores']) {
+      const { estado } = await pedir('GET', ruta, { token: admin.token });
+      assert.strictEqual(estado, 200, `${ruta} dejó de funcionar para el admin`);
+    }
   });
 
   await prueba('El mensaje de stock insuficiente usa el singular con una sola unidad', async () => {

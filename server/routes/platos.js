@@ -188,12 +188,10 @@ router.get('/', async (req, res) => {
 
 // INVENTARIO DEL VENDEDOR AUTENTICADO
 // El filtro por dueño se hace en la base, no en el navegador.
-router.get('/mis-platos', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+router.get('/mis-platos', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   try {
-    const where = req.usuario.rol === ROLES.ADMIN ? {} : { vendedorId: req.usuario.id };
-
     const platos = await Plato.findAll({
-      where,
+      where: { vendedorId: req.usuario.id },
       include: [{ model: Usuario, as: 'vendedor', attributes: ['id', 'nombre', 'nombre_local'] }],
       order: [['createdAt', 'DESC']]
     });
@@ -205,7 +203,9 @@ router.get('/mis-platos', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), 
 });
 
 // CREAR PLATO
-router.post('/', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, res) => {
+// El menú lo arma cada local. El administrador no publica, edita ni elimina
+// platos de nadie: su rol es administrar la plataforma, no operar los locales.
+router.post('/', autenticar, requiereRol(ROLES.VENDEDOR), (req, res) => {
   uploadPlato.single('imagen')(req, res, async (errCarga) => {
     if (errCarga) {
       const respuesta = manejarErrorDeCarga(errCarga, res);
@@ -229,27 +229,11 @@ router.post('/', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, res
         return res.status(400).json({ mensaje: errores[0], errores });
       }
 
-      // El dueño sale siempre del token. Un vendedor no puede publicar
-      // a nombre de otro local aunque mande vendedorId en el body.
-      const vendedorId = req.usuario.rol === ROLES.ADMIN && req.body.vendedorId
-        ? Number(req.body.vendedorId)
-        : req.usuario.id;
-
-      // El admin puede publicar a nombre de un local, pero tiene que ser un
-      // local habilitado: asignado a un cliente o a una cuenta desactivada, el
-      // plato quedaba guardado sin aparecer en ningún catálogo.
-      if (vendedorId !== req.usuario.id) {
-        const localValido = Number.isInteger(vendedorId) && vendedorId > 0 && vendedorId <= MAX_INTEGER &&
-          await Usuario.scope('habilitadoParaVender').count({ where: { id: vendedorId } });
-        if (!localValido) {
-          await descartarImagen();
-          return res.status(400).json({ mensaje: 'El plato tiene que pertenecer a un local activo.' });
-        }
-      }
-
+      // El dueño sale siempre del token: un vendedorId en el body se ignora,
+      // así nadie publica a nombre de otro local.
       const nuevoPlato = await Plato.create({
         ...datos,
-        vendedorId,
+        vendedorId: req.usuario.id,
         imagenUrl: req.file ? `/uploads/platos/${req.file.filename}` : null
       });
 
@@ -262,7 +246,7 @@ router.post('/', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, res
 });
 
 // ACTUALIZAR PLATO
-router.put('/:id', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, res) => {
+router.put('/:id', autenticar, requiereRol(ROLES.VENDEDOR), (req, res) => {
   uploadPlato.single('imagen')(req, res, async (errCarga) => {
     if (errCarga) {
       const respuesta = manejarErrorDeCarga(errCarga, res);
@@ -281,7 +265,7 @@ router.put('/:id', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, r
         return res.status(404).json({ mensaje: 'Plato no encontrado.' });
       }
 
-      if (req.usuario.rol !== ROLES.ADMIN && plato.vendedorId !== req.usuario.id) {
+      if (plato.vendedorId !== req.usuario.id) {
         await descartarImagen();
         return res.status(403).json({ mensaje: 'No tenés permisos sobre este producto.' });
       }
@@ -309,7 +293,7 @@ router.put('/:id', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), (req, r
 });
 
 // ACTUALIZAR SOLO EL STOCK (desde la ficha del producto)
-router.put('/:id/stock', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+router.put('/:id/stock', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   try {
     const stock = aNumeroEstricto(req.body.stock);
     if (!esStockValido(stock)) {
@@ -319,7 +303,7 @@ router.put('/:id/stock', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), a
     const plato = await Plato.findByPk(req.params.id);
     if (!plato) return res.status(404).json({ mensaje: 'Plato no encontrado.' });
 
-    if (req.usuario.rol !== ROLES.ADMIN && plato.vendedorId !== req.usuario.id) {
+    if (plato.vendedorId !== req.usuario.id) {
       return res.status(403).json({ mensaje: 'Solo podés modificar el stock de tus propios platos.' });
     }
 
@@ -331,12 +315,12 @@ router.put('/:id/stock', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), a
 });
 
 // ELIMINAR PLATO (el modelo borra también su imagen del disco)
-router.delete('/:id', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+router.delete('/:id', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   try {
     const plato = await Plato.findByPk(req.params.id);
     if (!plato) return res.status(404).json({ mensaje: 'Plato no encontrado.' });
 
-    if (req.usuario.rol !== ROLES.ADMIN && plato.vendedorId !== req.usuario.id) {
+    if (plato.vendedorId !== req.usuario.id) {
       return res.status(403).json({ mensaje: 'No tenés permisos sobre este producto.' });
     }
 

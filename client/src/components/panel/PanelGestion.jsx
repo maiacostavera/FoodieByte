@@ -8,14 +8,17 @@ import Inventario from './Inventario';
 import FormularioPlato from './FormularioPlato';
 import GestionUsuarios from './GestionUsuarios';
 import Liquidaciones from './Liquidaciones';
-import PedidosPlataforma from './PedidosPlataforma';
 
 const NOMBRE_DEL_ROL = { foodie: 'cliente', vendedor: 'local', admin: 'administrador' };
 
 /**
- * Panel de gestión. El local ve su resumen, sus comandas y su menú; el
- * administrador, la plataforma completa. El servidor ya devuelve solo lo que
- * le corresponde a cada rol: acá no se filtra nada por seguridad.
+ * Panel de gestión, con dos vistas separadas por rol.
+ *
+ * El local opera su negocio: resumen, comandas y menú. El administrador
+ * administra la plataforma —cuentas, altas de local y liquidaciones— pero no
+ * entra en la operación de ningún local: no acepta ni rechaza pedidos ajenos
+ * ni toca sus platos. El servidor hace valer esa separación; acá no se filtra
+ * nada por seguridad.
  */
 function PanelGestion({ categorias, alCambiarCatalogo }) {
     const { usuario, mostrarAviso, confirmar } = useFoodie();
@@ -29,16 +32,18 @@ function PanelGestion({ categorias, alCambiarCatalogo }) {
     const [platoEnEdicion, setPlatoEnEdicion] = useState(undefined);
 
     const pedirDatos = useCallback(async () => {
+        // El administrador no pide platos ni comandas: sus pestañas no los
+        // muestran y el resumen se arma con los agregados de /admin/estadisticas.
         const rutas = esAdmin
-            ? ['/admin/platos', '/admin/pedidos', '/admin/estadisticas', '/admin/usuarios', '/admin/comisiones-vendedores']
-            : ['/platos/mis-platos', '/pedidos/comandas', '/pedidos/estadisticas'];
-        const [platos, comandas, estadisticas, usuarios, comisiones] = await Promise.all(rutas.map(ruta => api.get(ruta)));
+            ? ['/admin/estadisticas', '/admin/usuarios', '/admin/comisiones-vendedores']
+            : ['/pedidos/estadisticas', '/platos/mis-platos', '/pedidos/comandas'];
+        const [estadisticas, segunda, tercera] = await Promise.all(rutas.map(ruta => api.get(ruta)));
         return {
-            platos: platos.data,
-            comandas: comandas.data,
             estadisticas: estadisticas.data,
-            usuarios: usuarios?.data || [],
-            comisiones: comisiones?.data || []
+            platos: esAdmin ? [] : segunda.data,
+            comandas: esAdmin ? [] : tercera.data,
+            usuarios: esAdmin ? segunda.data : [],
+            comisiones: esAdmin ? tercera.data : []
         };
     }, [esAdmin]);
 
@@ -178,7 +183,7 @@ function PanelGestion({ categorias, alCambiarCatalogo }) {
         if (!confirmado) return;
 
         await ejecutar(async () => {
-            await api.delete(esAdmin ? `/admin/platos/${plato.id}` : `/platos/${plato.id}`);
+            await api.delete(`/platos/${plato.id}`);
             return 'Plato eliminado.';
         }, 'No se pudo eliminar el plato.', { cambiaCatalogo: true });
     };
@@ -196,9 +201,7 @@ function PanelGestion({ categorias, alCambiarCatalogo }) {
         ? [
             { clave: 'resumen', etiqueta: 'Resumen', icono: 'grafico' },
             { clave: 'usuarios', etiqueta: 'Usuarios', icono: 'usuarios', contador: solicitudes },
-            { clave: 'liquidaciones', etiqueta: 'Liquidaciones', icono: 'billete' },
-            { clave: 'menu', etiqueta: 'Platos', icono: 'plato' },
-            { clave: 'pedidos', etiqueta: 'Pedidos', icono: 'recibo' }
+            { clave: 'liquidaciones', etiqueta: 'Liquidaciones', icono: 'billete' }
         ]
         : [
             { clave: 'resumen', etiqueta: 'Resumen', icono: 'grafico' },
@@ -237,8 +240,8 @@ function PanelGestion({ categorias, alCambiarCatalogo }) {
                 <div role="tabpanel" id="contenido-panel" aria-labelledby={`pestana-${pestana}`}>
                     {pestana === 'resumen' && <ResumenVentas esAdmin={esAdmin} estadisticas={datos.estadisticas} alIrA={setPestana} />}
                     {pestana === 'comandas' && <Comandas comandas={datos.comandas} alCambiarEstado={cambiarEstadoPedido} />}
-                    {pestana === 'menu' && (
-                        <Inventario platos={datos.platos} esAdmin={esAdmin} alAgregar={() => setPlatoEnEdicion(null)}
+                    {pestana === 'menu' && !esAdmin && (
+                        <Inventario platos={datos.platos} alAgregar={() => setPlatoEnEdicion(null)}
                             alEditar={setPlatoEnEdicion} alEliminar={eliminarPlato} />
                     )}
                     {pestana === 'usuarios' && (
@@ -248,7 +251,6 @@ function PanelGestion({ categorias, alCambiarCatalogo }) {
                     {pestana === 'liquidaciones' && (
                         <Liquidaciones comisiones={datos.comisiones} porcentaje={datos.estadisticas.porcentajeComision} />
                     )}
-                    {pestana === 'pedidos' && <PedidosPlataforma pedidos={datos.comandas} alCambiarEstado={cambiarEstadoPedido} />}
                 </div>
             ) : !error && (
                 <div className="grilla-kpi" aria-hidden="true">

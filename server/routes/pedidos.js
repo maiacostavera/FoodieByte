@@ -253,19 +253,17 @@ router.get('/mis-pedidos', autenticar, async (req, res) => {
 // ---------------------------------------------------------------------------
 // COMANDAS DEL VENDEDOR
 // Cada local recibe únicamente los pedidos que incluyen platos suyos, y de
-// esos pedidos solo sus propias líneas. El administrador ve todo.
+// esos pedidos solo sus propias líneas.
 // ---------------------------------------------------------------------------
-router.get('/comandas', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+router.get('/comandas', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   try {
-    const esAdmin = req.usuario.rol === ROLES.ADMIN;
-
     const pedidos = await Pedido.findAll({
       include: [
         {
           model: PedidoItem,
           as: 'items',
-          required: !esAdmin,
-          where: esAdmin ? undefined : { vendedorId: req.usuario.id },
+          required: true,
+          where: { vendedorId: req.usuario.id },
           include: [{ model: Usuario, as: 'vendedor', attributes: ['id', 'nombre', 'nombre_local'] }]
         },
         // Sin el email: para preparar y despachar alcanzan el nombre y la
@@ -296,24 +294,17 @@ router.get('/comandas', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), as
 // Una línea solo pasa de Pendiente a Enviado o a Rechazado, y ese estado es
 // final. Al rechazar, las unidades vuelven al stock del plato.
 // ---------------------------------------------------------------------------
-router.put('/:id/estado', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+// Aceptar o rechazar un pedido es una decisión del local que lo prepara, no de
+// la plataforma: el administrador no participa. Antes podía resolver la parte
+// de cualquier local, incluso de uno activo que todavía no había contestado.
+router.put('/:id/estado', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   const { nuevoEstado } = req.body;
   if (!ESTADOS_FINALES.includes(nuevoEstado)) {
     return res.status(400).json({ mensaje: 'Estado inválido: un pedido pendiente solo puede pasar a Enviado o a Rechazado.' });
   }
 
-  const esAdmin = req.usuario.rol === ROLES.ADMIN;
-  // Un vendedor gestiona siempre sus propias líneas. El administrador puede
-  // resolver la parte de un local en particular (por ejemplo, la de un local
-  // desactivado que ya no puede entrar), sin tocar la de los demás locales
-  // del mismo pedido. Sin vendedorId, resuelve todo lo pendiente.
-  let vendedorId = esAdmin ? null : req.usuario.id;
-  if (esAdmin && req.body.vendedorId !== undefined) {
-    vendedorId = comoNumero(req.body.vendedorId);
-    if (!Number.isInteger(vendedorId) || vendedorId <= 0 || vendedorId > MAX_INTEGER) {
-      return res.status(400).json({ mensaje: 'El local indicado no es válido.' });
-    }
-  }
+  // Cada local gestiona únicamente sus propias líneas del pedido.
+  const vendedorId = req.usuario.id;
 
   try {
     const estadoPedido = await sequelize.transaction(async (t) => {
@@ -325,16 +316,13 @@ router.put('/:id/estado', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), 
       const pedido = await Pedido.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!pedido) throw new ErrorDeNegocio(404, 'Pedido no encontrado.');
 
-      const filtro = { pedidoId: pedido.id };
-      if (vendedorId !== null) filtro.vendedorId = vendedorId;
+      const filtro = { pedidoId: pedido.id, vendedorId };
 
       const lineas = await PedidoItem.findAll({ where: filtro, transaction: t, lock: t.LOCK.UPDATE });
 
       // Sin líneas propias en este pedido, el vendedor no tiene nada que gestionar acá.
       if (lineas.length === 0) {
-        throw esAdmin
-          ? new ErrorDeNegocio(404, 'Este pedido no incluye productos de ese local.')
-          : new ErrorDeNegocio(403, 'Este pedido no incluye productos de tu local.');
+        throw new ErrorDeNegocio(403, 'Este pedido no incluye productos de tu local.');
       }
 
       const pendientes = lineas.filter(linea => linea.estado === 'Pendiente');
@@ -386,10 +374,9 @@ router.put('/:id/estado', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), 
 // ---------------------------------------------------------------------------
 // ESTADÍSTICAS DEL VENDEDOR (solo sobre sus propios datos)
 // ---------------------------------------------------------------------------
-router.get('/estadisticas', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN), async (req, res) => {
+router.get('/estadisticas', autenticar, requiereRol(ROLES.VENDEDOR), async (req, res) => {
   try {
-    const esAdmin = req.usuario.rol === ROLES.ADMIN;
-    const filtroVendedor = esAdmin ? {} : { vendedorId: req.usuario.id };
+    const filtroVendedor = { vendedorId: req.usuario.id };
 
     const totalFacturado = await PedidoItem.sum('subtotal', {
       where: { ...filtroVendedor, estado: 'Enviado' }
@@ -409,15 +396,12 @@ router.get('/estadisticas', autenticar, requiereRol(ROLES.VENDEDOR, ROLES.ADMIN)
     });
 
     const platosEnAlerta = await Plato.findAll({
-      where: {
-        stock: { [Op.lt]: 5 },
-        ...(esAdmin ? {} : { vendedorId: req.usuario.id })
-      },
+      where: { stock: { [Op.lt]: 5 }, vendedorId: req.usuario.id },
       attributes: ['id', 'nombre', 'stock'],
       order: [['stock', 'ASC']]
     });
 
-    const vendedorId = esAdmin ? null : req.usuario.id;
+    const vendedorId = req.usuario.id;
     const [ventasDiarias, platosMasVendidos] = await Promise.all([
       ventasPorDia({ vendedorId }),
       masVendidos({ vendedorId })

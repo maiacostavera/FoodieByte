@@ -15,9 +15,8 @@ test.describe('Administrador', () => {
         await expect(page.locator('.tabla tbody tr')).toHaveCount(7);
         await expect(page.locator('.tabla tfoot')).toContainText('Total');
 
-        await page.getByRole('tab', { name: 'Pedidos' }).click();
-        await expect(page.getByRole('heading', { name: 'Pedidos', exact: true })).toBeVisible();
-        await expect(page.locator('.tabla tbody tr').first()).toBeVisible();
+        // El administrador no opera locales: su panel no tiene Platos ni Pedidos.
+        await expect(page.getByRole('tab')).toHaveText([/Resumen/, /Usuarios/, /Liquidaciones/]);
     });
 
     test('una cuenta desactivada no puede entrar, y al reactivarla vuelve a poder', async ({ page, browser }) => {
@@ -47,32 +46,4 @@ test.describe('Administrador', () => {
         await expect(fila).toContainText('Activa');
     });
 
-    test('resuelve la parte pendiente de un local desactivado y el stock vuelve', async ({ page }) => {
-        await ingresar(page, CUENTAS.admin);
-
-        // Sakura tiene un pedido pendiente en la demo. Al desactivarlo ya no puede resolverlo.
-        await page.getByRole('tab', { name: /Usuarios/ }).click();
-        const fila = page.getByRole('row', { name: /Sakura Sushi Bar/ });
-        await fila.getByRole('button', { name: 'Desactivar' }).click();
-        await page.getByRole('dialog', { name: /¿Desactivar la cuenta de/ }).getByRole('button', { name: 'Desactivar' }).click();
-        await expect(fila).toContainText('Desactivada');
-
-        await page.getByRole('tab', { name: 'Pedidos' }).click();
-        await expect(page.getByRole('status').filter({ hasText: 'pendiente de un local desactivado' })).toBeVisible();
-
-        const rechazar = page.getByRole('button', { name: /Rechazar la parte de Sakura Sushi Bar del pedido/ });
-        await expect(rechazar).toHaveCount(1);
-        await rechazar.click();
-        await page.getByRole('dialog', { name: /¿Rechazar la parte de Sakura Sushi Bar/ }).getByRole('button', { name: 'Rechazar' }).click();
-
-        await expect(page.getByText(/rechazado: las unidades volvieron al stock/)).toBeVisible();
-        await expect(rechazar).toHaveCount(0);
-        await expect(page.getByRole('status').filter({ hasText: 'local desactivado' })).toHaveCount(0);
-
-        // Se reactiva para dejar la demo como estaba.
-        await page.getByRole('tab', { name: /Usuarios/ }).click();
-        await fila.getByRole('button', { name: 'Reactivar' }).click();
-        await page.getByRole('dialog', { name: /¿Reactivar la cuenta de/ }).getByRole('button', { name: 'Reactivar' }).click();
-        await expect(fila).toContainText('Activa');
-    });
 });
