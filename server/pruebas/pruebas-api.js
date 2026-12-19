@@ -1489,23 +1489,57 @@ async function ejecutar() {
     }
   });
 
-  await prueba('La base de pruebas tiene todas las tablas que usan los modelos', async () => {
+  await prueba('La base de pruebas tiene todas las tablas y columnas de los modelos', async () => {
     const { revisarEsquema } = require('../utils/esquema');
     const esquema = await revisarEsquema(require('../models'));
     assert.deepStrictEqual(esquema.faltantes, [], 'faltan tablas en la base de pruebas');
+    assert.deepStrictEqual(esquema.columnasFaltantes, [], 'faltan columnas en la base de pruebas');
     assert.deepStrictEqual(esquema.pendientes, [], 'hay migraciones sin correr');
   });
 
   await prueba('La revisión del esquema detecta una tabla que no existe', async () => {
     const { revisarEsquema } = require('../utils/esquema');
-    const falso = {
+    const esquema = await revisarEsquema({
       sequelize,
       Sequelize: require('sequelize'),
-      Inventada: { getTableName: () => 'TablaQueNoExiste' }
-    };
-    const esquema = await revisarEsquema(falso);
+      Inventada: { getTableName: () => 'TablaQueNoExiste', getAttributes: () => ({}) }
+    });
     assert.strictEqual(esquema.ok, false);
     assert.deepStrictEqual(esquema.faltantes, ['TablaQueNoExiste']);
+  });
+
+  await prueba('La revisión del esquema detecta una columna que no existe', async () => {
+    const { revisarEsquema } = require('../utils/esquema');
+    const esquema = await revisarEsquema({
+      sequelize,
+      Sequelize: require('sequelize'),
+      // La tabla sí existe; lo que falta es la columna.
+      Inventada: {
+        getTableName: () => 'Usuarios',
+        getAttributes: () => ({ columnaInventada: { field: 'columna_inventada' } })
+      }
+    });
+    assert.strictEqual(esquema.ok, false);
+    assert.deepStrictEqual(esquema.faltantes, []);
+    assert.deepStrictEqual(esquema.columnasFaltantes, ['Usuarios.columna_inventada']);
+  });
+
+  // Lo que decide si la aplicación funciona es el esquema real. Una migración
+  // sin anotar no tiene que impedir el arranque: pasó al crear una tabla a mano.
+  await prueba('Una migración sin anotar no cuenta como esquema incompleto', async () => {
+    const { revisarEsquema } = require('../utils/esquema');
+    await sequelize.query(`DELETE FROM "SequelizeMeta" WHERE name LIKE '%notificaciones%'`, { logging: false });
+    try {
+      const esquema = await revisarEsquema(require('../models'));
+      assert.strictEqual(esquema.ok, true, 'el esquema está completo y tiene que dar ok');
+      assert.strictEqual(esquema.pendientes.length, 1, 'la migración tiene que figurar como pendiente');
+    } finally {
+      await sequelize.query(
+        `INSERT INTO "SequelizeMeta" (name) VALUES ('20260921000001-create-notificaciones.js')
+         ON CONFLICT DO NOTHING`,
+        { logging: false }
+      );
+    }
   });
 }
 

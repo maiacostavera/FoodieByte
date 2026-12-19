@@ -25,12 +25,21 @@ db.sequelize.authenticate()
       process.exit(1);
     }
 
-    if (!esquema.ok || esquema.pendientes.length > 0) {
+    if (!esquema.ok) {
       console.error('\n❌ La base de datos no está al día con el código.\n');
       for (const linea of explicarEsquema(esquema)) console.error(`   ${linea}`);
       console.error('');
       await db.sequelize.close();
       process.exit(1);
+    }
+
+    // El esquema alcanza para funcionar, así que se arranca igual: una tabla
+    // creada a mano sirve aunque su migración figure como pendiente. Se avisa
+    // para que no quede una base que no se puede reproducir en otra máquina.
+    if (esquema.pendientes.length > 0) {
+      console.warn(`\n⚠️  El esquema está completo, pero ${esquema.pendientes.length} migración(es) no figuran como corridas:`);
+      for (const archivo of esquema.pendientes) console.warn(`     ${archivo}`);
+      console.warn('   Pasa si una tabla se creó a mano. Revisalo con: npm run db:check\n');
     }
 
     app.listen(PORT, () => {

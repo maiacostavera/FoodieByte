@@ -114,9 +114,18 @@ db.sequelize.authenticate({ logging: false })
     }
 
     if (esquema.pendientes.length > 0) {
-      console.log(`\n⚠️  Hay ${esquema.pendientes.length} migración(es) sin correr:`);
+      // Las tablas y columnas están todas: la aplicación funciona igual. Lo
+      // que falta es el registro, y pasa cuando algo se creó a mano.
+      console.log(`\n⚠️  El esquema está completo, pero ${esquema.pendientes.length} migración(es) no figuran como corridas:`);
       for (const archivo of esquema.pendientes) console.log(`     ${archivo}`);
-      console.log('\n   Corré "npm run db:migrate" para aplicarlas.');
+      console.log('\n   La API arranca y funciona igual, pero esta base no se puede');
+      console.log('   reproducir en otra máquina con "npm run db:migrate".');
+      console.log('\n   Si las tablas se crearon a mano, anotalas como aplicadas:');
+      for (const archivo of esquema.pendientes) {
+        console.log(`     INSERT INTO "SequelizeMeta" (name) VALUES ('${archivo}');`);
+      }
+      console.log('\n   Si no, la forma prolija es volver a armar la base: npm run db:reset');
+      console.log('   (ojo: borra la base y las fotos subidas).');
     } else {
       console.log('\n✅ La base está al día con las migraciones del código.');
     }
