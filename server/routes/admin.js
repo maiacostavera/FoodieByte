@@ -3,12 +3,14 @@
 const express = require('express');
 const router = express.Router();
 const { fn, col } = require('sequelize');
-const { Usuario, Plato, Pedido, PedidoItem } = require('../models');
+const { Usuario, Plato, Pedido, PedidoItem, sequelize } = require('../models');
 const { autenticar, requiereRol } = require('../middleware/auth');
 const { validarIdDeRuta } = require('../middleware/validarId');
 const { ROLES, COMISION_PLATAFORMA } = require('../config/seguridad');
 const { responderError } = require('../utils/errores');
 const { ventasPorDia, masVendidos } = require('../utils/estadisticas');
+const { rechazarPendientesDelLocal } = require('../utils/pedidos');
+const avisos = require('../utils/notificaciones');
 
 // Todas las rutas de este router son exclusivas del administrador.
 router.use(autenticar, requiereRol(ROLES.ADMIN));
@@ -97,10 +99,44 @@ const cambiarActivacion = (activo) => async (req, res) => {
       return res.status(400).json({ mensaje: 'No podés desactivar tu propia cuenta de administrador.' });
     }
 
-    await usuario.update({ activo });
+    // Al dar de baja un local hay que cerrar lo que dejó a medias: desde este
+    // momento no puede entrar, y sus pedidos pendientes quedarían esperando
+    // para siempre a alguien que ya no va a responder. Se rechazan y las
+    // unidades vuelven al stock. El historial no se toca: lo ya despachado
+    // sigue contando para las liquidaciones, y las líneas de los otros
+    // locales del mismo pedido siguen su curso.
+    const eraLocal = usuario.rol === ROLES.VENDEDOR;
+    let cerrados = { lineas: 0, pedidos: [] };
+
+    await sequelize.transaction(async (t) => {
+      await usuario.update({ activo }, { transaction: t });
+      if (!activo && eraLocal) {
+        cerrados = await rechazarPendientesDelLocal(usuario.id, t);
+      }
+    });
+
+    // Los avisos van fuera de la transacción: el cambio ya está confirmado y
+    // que falle un aviso no debe deshacer la baja de la cuenta.
+    for (const pedido of cerrados.pedidos) {
+      await avisos.estadoDePedidoCambiado({
+        pedidoId: pedido.id,
+        compradorId: pedido.compradorId,
+        nuevoEstado: 'Rechazado',
+        nombreLocal: usuario.nombre_local || usuario.nombre
+      });
+    }
+
+    const detalle = cerrados.lineas > 0
+      ? ` Se rechazaron ${cerrados.lineas === 1 ? 'su línea pendiente' : `sus ${cerrados.lineas} líneas pendientes`} en ${cerrados.pedidos.length === 1 ? '1 pedido' : `${cerrados.pedidos.length} pedidos`} y las unidades volvieron al stock.`
+      : '';
+
     res.json({
-      mensaje: activo ? 'Cuenta reactivada.' : 'Cuenta desactivada: sus pedidos y ventas se conservan.',
-      usuario: { id: usuario.id, nombre: usuario.nombre, email: usuario.email, activo }
+      mensaje: activo
+        ? 'Cuenta reactivada.'
+        : `Cuenta desactivada: sus pedidos y ventas se conservan.${detalle}`,
+      usuario: { id: usuario.id, nombre: usuario.nombre, email: usuario.email, activo },
+      pedidosCerrados: cerrados.pedidos.length,
+      lineasRechazadas: cerrados.lineas
     });
   } catch (err) {
     responderError(res, err, {

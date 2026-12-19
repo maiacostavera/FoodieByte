@@ -1392,6 +1392,73 @@ async function ejecutar() {
     }
   });
 
+  await prueba('Desactivar un local cierra sus pendientes y devuelve el stock', async () => {
+    const local = await crearUsuario('LocalQueSeDaDeBaja', 'vendedor');
+    const suPlato = await crearPlato(local.usuario.id, 'Plato del local de baja', 500, 10);
+    const stockInicial = suPlato.stock;
+
+    // Un pedido solo suyo y otro compartido con un local que sigue activo.
+    const soloSuyo = await pedir('POST', '/api/pedidos', {
+      token: cliente1.token, body: { ...ENTREGA, productos: [{ id: suPlato.id, cantidad: 2 }] }
+    });
+    await platoLocal1.update({ stock: 5 });
+    const compartido = await pedir('POST', '/api/pedidos', {
+      token: cliente1.token,
+      body: { ...ENTREGA, productos: [{ id: suPlato.id, cantidad: 1 }, { id: platoLocal1.id, cantidad: 1 }] }
+    });
+    assert.strictEqual(soloSuyo.estado, 201);
+    assert.strictEqual(compartido.estado, 201);
+    assert.strictEqual((await suPlato.reload()).stock, stockInicial - 3, 'El stock no se descontó como se esperaba');
+
+    const baja = await pedir('PUT', `/api/admin/usuarios/${local.usuario.id}/desactivar`, { token: admin.token });
+    assert.strictEqual(baja.estado, 200);
+    assert.strictEqual(baja.datos.lineasRechazadas, 2);
+    assert.strictEqual(baja.datos.pedidosCerrados, 2);
+
+    // Las unidades volvieron enteras.
+    assert.strictEqual((await suPlato.reload()).stock, stockInicial, 'El stock no volvió al valor original');
+
+    // El pedido que era solo suyo queda Rechazado; el compartido sigue
+    // Pendiente porque el otro local todavía no respondió.
+    const { datos: pedidos } = await pedir('GET', '/api/pedidos/mis-pedidos', { token: cliente1.token });
+    const unico = pedidos.find(p => p.id === soloSuyo.datos.pedido.id);
+    const mixto = pedidos.find(p => p.id === compartido.datos.pedido.id);
+    assert.strictEqual(unico.estado, 'Rechazado');
+    assert.strictEqual(mixto.estado, 'Pendiente', 'El pedido compartido se cerró de más');
+
+    // La línea del otro local quedó intacta y su local la puede seguir despachando.
+    const lineaAjena = mixto.items.find(i => i.vendedorId === local1.usuario.id);
+    assert.strictEqual(lineaAjena.estado, 'Pendiente', 'Se tocó la línea de otro local');
+    const despacho = await pedir('PUT', `/api/pedidos/${mixto.id}/estado`, {
+      token: local1.token, body: { nuevoEstado: 'Enviado' }
+    });
+    assert.strictEqual(despacho.estado, 200);
+
+    // El cliente se entera de los rechazos.
+    const { datos: avisos } = await pedir('GET', '/api/notificaciones', { token: cliente1.token });
+    const rechazos = avisos.notificaciones.filter(
+      n => n.tipo === 'pedido_rechazado' && [unico.id, mixto.id].includes(n.pedidoId)
+    );
+    assert.strictEqual(rechazos.length, 2, 'Faltaron avisos de rechazo para el cliente');
+  });
+
+  await prueba('Desactivar un cliente no rechaza nada', async () => {
+    const comprador = await crearUsuario('CompradorQueSeDaDeBaja', 'foodie');
+    await platoLocal1.update({ stock: 5 });
+    const compra = await pedir('POST', '/api/pedidos', {
+      token: comprador.token, body: { ...ENTREGA, productos: [{ id: platoLocal1.id, cantidad: 1 }] }
+    });
+    assert.strictEqual(compra.estado, 201);
+
+    const baja = await pedir('PUT', `/api/admin/usuarios/${comprador.usuario.id}/desactivar`, { token: admin.token });
+    assert.strictEqual(baja.estado, 200);
+    assert.strictEqual(baja.datos.lineasRechazadas, 0);
+
+    // El pedido sigue vivo: el local tiene que poder despacharlo igual.
+    const enBase = await Pedido.findByPk(compra.datos.pedido.id);
+    assert.strictEqual(enBase.estado, 'Pendiente');
+  });
+
   await prueba('El admin conserva lo suyo: usuarios, estadísticas y liquidaciones', async () => {
     for (const ruta of ['/api/admin/usuarios', '/api/admin/estadisticas', '/api/admin/comisiones-vendedores']) {
       const { estado } = await pedir('GET', ruta, { token: admin.token });

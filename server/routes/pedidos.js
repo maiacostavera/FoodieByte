@@ -11,10 +11,20 @@ const { LIMITES, MAX_INTEGER } = require('../config/limites');
 const { responderError } = require('../utils/errores');
 const avisos = require('../utils/notificaciones');
 const { ventasPorDia, masVendidos } = require('../utils/estadisticas');
+// El estado del pedido y la devolución de stock se comparten con las rutas de
+// administración, que rechazan lo pendiente al desactivar un local.
+const { calcularEstadoDelPedido, sincronizarEstadoDelPedido, reponerStock } = require('../utils/pedidos');
 
 // Una línea pendiente solo puede pasar a uno de estos estados, y ahí queda:
 // ni Enviado ni Rechazado se pueden revertir.
 const ESTADOS_FINALES = ['Enviado', 'Rechazado'];
+
+/** Number("") y Number(null) dan 0: acá un valor vacío tiene que ser inválido. */
+const comoNumero = (valor) => {
+  if (typeof valor === 'number') return valor;
+  if (typeof valor === 'string' && valor.trim() !== '') return Number(valor);
+  return NaN;
+};
 
 // Los ids de la URL se validan antes de consultar la base.
 router.param('id', validarIdDeRuta);
@@ -41,62 +51,6 @@ const incluirDetalle = [
     ]
   }
 ];
-
-/**
- * El estado del pedido se deriva del estado de sus líneas:
- * - Pendiente mientras algún local no haya respondido por su parte.
- * - Rechazado si todos los locales la rechazaron.
- * - Enviado en cuanto no queda nada pendiente y al menos un local despachó.
- *
- * Antes, un pedido con una línea enviada y otra rechazada quedaba Pendiente
- * para siempre, aunque ningún local tuviera ya nada que hacer. Cada línea
- * conserva su propio estado, así que el cliente sigue viendo qué se rechazó.
- */
-const calcularEstadoDelPedido = (items) => {
-  if (items.length === 0 || items.some(i => i.estado === 'Pendiente')) return 'Pendiente';
-  if (items.every(i => i.estado === 'Rechazado')) return 'Rechazado';
-  return 'Enviado';
-};
-
-const sincronizarEstadoDelPedido = async (pedidoId, transaction = null) => {
-  const items = await PedidoItem.findAll({ where: { pedidoId }, transaction });
-  const estado = calcularEstadoDelPedido(items);
-  await Pedido.update({ estado }, { where: { id: pedidoId }, transaction });
-  return estado;
-};
-
-/**
- * Devuelve al stock las unidades de las líneas rechazadas. Si el plato ya no
- * existe (platoId en NULL) no hay adónde devolverlas. El stock nunca supera
- * el máximo: si el local lo recargó a mano mientras tanto, se respeta el tope.
- */
-const reponerStock = async (lineas, transaction) => {
-  const unidadesPorPlato = new Map();
-  for (const linea of lineas) {
-    if (linea.platoId === null) continue;
-    unidadesPorPlato.set(linea.platoId, (unidadesPorPlato.get(linea.platoId) || 0) + linea.cantidad);
-  }
-
-  // Mismo orden de bloqueo que al crear un pedido (ids ascendentes), para que
-  // un rechazo y una compra simultáneos no se interbloqueen.
-  const ids = [...unidadesPorPlato.keys()].sort((a, b) => a - b);
-  for (const platoId of ids) {
-    const plato = await Plato.findByPk(platoId, { transaction, lock: transaction.LOCK.UPDATE });
-    if (!plato) continue;
-    const stock = Math.min(plato.stock + unidadesPorPlato.get(platoId), LIMITES.stock);
-    await plato.update({ stock }, { transaction });
-  }
-};
-
-/**
- * Solo números o texto numérico. Number(true) da 1 y Number([2]) da 2: un
- * carrito con esos valores se aceptaba como si fueran cantidades válidas.
- */
-const comoNumero = (valor) => {
-  if (typeof valor === 'number') return valor;
-  if (typeof valor === 'string' && valor.trim() !== '') return Number(valor);
-  return NaN;
-};
 
 // ---------------------------------------------------------------------------
 // CREAR PEDIDO (solo foodies)
