@@ -259,6 +259,21 @@ select.entrada--chica {
   cursor: pointer;
 }
 
+/* Casilla con un enlace al lado. El enlace tiene que quedar fuera del label,
+   así que no comparte su línea base: la fila los alinea por su centro y le
+   iguala el tamaño de letra, que un <button> no hereda. */
+.casilla-fila {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.casilla-fila .enlace {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
 /* Buscador con ícono */
 .buscador {
   position: relative;

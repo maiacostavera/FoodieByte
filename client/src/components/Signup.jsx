@@ -66,14 +66,16 @@ function Signup({ alRegistrarse, alVerTerminos }) {
                 </Campo>
 
                 <div className="campo">
-                    <div>
+                    {/* El enlace va fuera del label: adentro, un clic sobre él
+                        marcaría la casilla además de abrir los términos. */}
+                    <div className="casilla-fila">
                         <label className="casilla">
                             <input type="checkbox" checked={terminos} onChange={(e) => {
                                 setTerminos(e.target.checked);
                                 if (errores.terminos) setErrores(prev => ({ ...prev, terminos: undefined }));
                             }} />
                             Acepto los términos y condiciones
-                        </label>{' '}
+                        </label>
                         <button type="button" className="enlace" onClick={alVerTerminos}>(leerlos)</button>
                     </div>
                     {errores.terminos && <span className="campo__error">{errores.terminos}</span>}
