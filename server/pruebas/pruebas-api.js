@@ -1474,6 +1474,39 @@ async function ejecutar() {
     assert.strictEqual(estado, 409);
     assert.ok(datos.mensaje.includes('Queda 1 unidad.'), datos.mensaje);
   });
+
+  // La campanita consulta este contador cada minuto en todas las pantallas:
+  // si falla, cada persona ve errores en la consola del navegador.
+  await prueba('El contador de la campanita responde a los tres roles', async () => {
+    for (const sesion of [cliente1, local1, admin]) {
+      const { estado, datos } = await pedir('GET', '/api/notificaciones/sin-leer', { token: sesion.token });
+      assert.strictEqual(estado, 200, `/sin-leer falló para ${sesion.usuario.rol}`);
+      assert.strictEqual(typeof datos.sinLeer, 'number');
+
+      // El contador tiene que coincidir con lo que devuelve el listado.
+      const lista = await pedir('GET', '/api/notificaciones', { token: sesion.token });
+      assert.strictEqual(datos.sinLeer, lista.datos.sinLeer, `el contador no coincide para ${sesion.usuario.rol}`);
+    }
+  });
+
+  await prueba('La base de pruebas tiene todas las tablas que usan los modelos', async () => {
+    const { revisarEsquema } = require('../utils/esquema');
+    const esquema = await revisarEsquema(require('../models'));
+    assert.deepStrictEqual(esquema.faltantes, [], 'faltan tablas en la base de pruebas');
+    assert.deepStrictEqual(esquema.pendientes, [], 'hay migraciones sin correr');
+  });
+
+  await prueba('La revisión del esquema detecta una tabla que no existe', async () => {
+    const { revisarEsquema } = require('../utils/esquema');
+    const falso = {
+      sequelize,
+      Sequelize: require('sequelize'),
+      Inventada: { getTableName: () => 'TablaQueNoExiste' }
+    };
+    const esquema = await revisarEsquema(falso);
+    assert.strictEqual(esquema.ok, false);
+    assert.deepStrictEqual(esquema.faltantes, ['TablaQueNoExiste']);
+  });
 }
 
 // --- arranque ---------------------------------------------------------------

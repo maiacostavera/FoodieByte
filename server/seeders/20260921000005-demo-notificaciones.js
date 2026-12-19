@@ -11,6 +11,16 @@
 module.exports = {
   async up(queryInterface, Sequelize) {
     const { Op } = Sequelize;
+
+    // Los seeders no se registran en ninguna tabla de control, así que
+    // "npm run db:seed" los vuelve a correr enteros cada vez. Los demás ya se
+    // saltean lo que existe; acá alcanza con no cargar nada si ya hay avisos,
+    // que si no se duplicaban en cada corrida.
+    const [[{ existentes }]] = await queryInterface.sequelize.query(
+      'SELECT COUNT(*)::int AS existentes FROM "Notificaciones"'
+    );
+    if (existentes > 0) return;
+
     const [pedidos] = await queryInterface.sequelize.query(`
       SELECT p.id, p."usuarioId", p.total, p.estado, p."createdAt",
              (SELECT COUNT(*) FROM "PedidoItems" i WHERE i."pedidoId" = p.id) AS lineas

@@ -289,7 +289,7 @@ para cambiar un precio o sumar un plato, se edita ese archivo y se recarga con
 |---|---|
 | `npm start` | Levanta la API |
 | `npm run dev` | La levanta con recarga automática |
-| `npm run db:check` | Diagnostica la conexión y muestra qué configuración se está leyendo |
+| `npm run db:check` | Diagnostica la conexión, muestra qué configuración se está leyendo y avisa si faltan migraciones |
 | `npm run db:setup` | Crea la base, migra y carga datos de ejemplo |
 | `npm run db:preparar` | Crea las bases que falten (desarrollo y pruebas), migra las dos y carga la demo si la base está vacía |
 | `npm run db:migrate` | Aplica las migraciones pendientes |
@@ -427,6 +427,13 @@ El esquema lo administran las migraciones de Sequelize (`server/migrations/`),
 no `sequelize.sync()`: así el estado de la base queda versionado y es
 reproducible en cualquier máquina. Después de actualizar el código, `npm run
 db:migrate` aplica las migraciones nuevas.
+
+> **Después de cada `git pull`, corré `npm run db:migrate`.** Si el código trae
+> una tabla que tu base todavía no tiene, la API **no arranca** y te dice qué
+> falta y qué comando correr. Antes arrancaba igual y la pantalla que usaba esa
+> tabla devolvía un `500` sin explicación: pasó con la campanita de
+> notificaciones, que consulta `GET /api/notificaciones/sin-leer`.
+> `npm run db:check` hace la misma verificación sin levantar nada.
 
 > En PostgreSQL los nombres con mayúsculas son sensibles a mayúsculas y hay que
 > escribirlos entre comillas dobles al consultarlos a mano:

@@ -73,6 +73,7 @@ console.log('\nProbando la conexión…');
 
 const db = require('../models');
 const { QueryTypes } = require('sequelize');
+const { revisarEsquema, explicarEsquema } = require('../utils/esquema');
 
 db.sequelize.authenticate({ logging: false })
   .then(async () => {
@@ -93,14 +94,36 @@ db.sequelize.authenticate({ logging: false })
 
     if (tablas.length === 0) {
       console.log('\n   La base está vacía: todavía no corriste "npm run db:migrate".');
+      console.log('');
+      await db.sequelize.close();
+      process.exit(1);
+    }
+
+    console.log(`\n   Tablas en la base (${tablas.length}):`);
+    for (const t of tablas) console.log(`     ${t.nombre}`);
+
+    // --- 4. ¿La base está al día con el código? ---
+    const esquema = await revisarEsquema(db);
+
+    if (!esquema.ok) {
+      console.log('\n❌ La base está desactualizada respecto del código.\n');
+      for (const linea of explicarEsquema(esquema)) console.log(`   ${linea}`);
+      console.log('');
+      await db.sequelize.close();
+      process.exit(1);
+    }
+
+    if (esquema.pendientes.length > 0) {
+      console.log(`\n⚠️  Hay ${esquema.pendientes.length} migración(es) sin correr:`);
+      for (const archivo of esquema.pendientes) console.log(`     ${archivo}`);
+      console.log('\n   Corré "npm run db:migrate" para aplicarlas.');
     } else {
-      console.log(`\n   Tablas en la base (${tablas.length}):`);
-      for (const t of tablas) console.log(`     ${t.nombre}`);
+      console.log('\n✅ La base está al día con las migraciones del código.');
     }
 
     console.log('');
     await db.sequelize.close();
-    process.exit(0);
+    process.exit(esquema.pendientes.length > 0 ? 1 : 0);
   })
   .catch(async (err) => {
     const mensaje = err.original?.message || err.message || '';

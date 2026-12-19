@@ -9,14 +9,27 @@ request y el porqué, en [`PROJECT.md`](PROJECT.md).
 
 - **Campana de notificaciones** para los tres roles: pedidos, despachos,
   rechazos, consultas y solicitudes de alta de local.
-- **El administrador resuelve la parte pendiente de cualquier local** desde la
-  pestaña *Pedidos*. Es la única forma de cerrar los pedidos de un local
-  desactivado, que antes quedaban "Pendiente" para siempre: el panel los
-  señala con un aviso. Rechazar devuelve el stock, y el aviso al cliente nombra
-  al local.
+- **El administrador ya no opera los locales.** Se le sacaron las pestañas
+  *Platos* y *Pedidos*, y las rutas detrás de ellas: su panel es Resumen,
+  Usuarios y Liquidaciones. Antes podía aceptar o rechazar pedidos de
+  cualquier local y editar su menú.
+- **Desactivar un local cierra solos sus pedidos pendientes** y devuelve el
+  stock, dentro de una transacción. No se borra nada: el historial queda, y al
+  reactivar la cuenta el menú vuelve al catálogo. Cada cliente recibe un aviso
+  que nombra al local.
 
 ### Correcciones
 
+- **La API no arranca si la base está desactualizada**, y dice qué tablas
+  faltan y qué migración correr. Antes arrancaba igual y la pantalla que usaba
+  la tabla que faltaba devolvía un `500` sin explicación: pasaba con la
+  campanita contra una base sin `npm run db:migrate`. `npm run db:check` hace
+  la misma verificación.
+- `npm run db:seed` duplicaba las notificaciones de la demo en cada corrida:
+  los seeders no se registran en ninguna tabla de control y este era el único
+  que no se fijaba si ya había datos.
+- El banner de la portada tenía la marca de agua de Gemini.
+- El enlace *(leerlos)* del registro no quedaba en línea con su casilla.
 - Un pedido a la API sin cuerpo respondía 500 en las once rutas que reciben
   datos. Ahora cada una responde con un 400 claro.
 - Las consultas y respuestas que no eran texto daban 500, y la respuesta no
